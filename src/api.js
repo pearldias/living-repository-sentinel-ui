@@ -1,78 +1,93 @@
-// import axios from 'axios';
+import axios from 'axios';
 
-// // ⚠️ REPLACE THESE WITH THE KEYS FROM YOUR TEAMMATES
-// const CONFIG = {
-//   apiKey: 'YOUR_IBM_API_KEY', 
-//   agentId: 'YOUR_AGENT_ID',       // Found in "Embedded agent" tab
-//   serviceUrl: 'YOUR_SERVICE_URL'  // e.g. https://api.us-south.orchestrate.watson.cloud.ibm.com
-// };
+// Backend API Configuration
+// The backend runs on port 8050 (configured in .env)
+const BACKEND_URL = window.location.hostname === 'localhost'
+  ? 'http://localhost:8050'
+  : `http://${window.location.hostname}:8050`;
 
-// // 1. Get Authentication Token from IBM Cloud
-// const getIamToken = async () => {
-//   const params = new URLSearchParams();
-//   params.append('grant_type', 'urn:ibm:params:oauth:grant-type:apikey');
-//   params.append('apikey', CONFIG.apiKey);
-
-//   try {
-//     const res = await axios.post('https://iam.cloud.ibm.com/identity/token', params, {
-//       headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
-//     });
-//     return res.data.access_token;
-//   } catch (err) {
-//     console.error("Auth Error:", err);
-//     throw new Error("Failed to authenticate with IBM Cloud");
-//   }
-// };
-
-// // 2. Send Message to the Sentinel Agent
-// export const sendMessageToAgent = async (text, sessionId = null) => {
-//   try {
-//     const token = await getIamToken();
-    
-//     const payload = {
-//       agent_id: CONFIG.agentId,
-//       input: { text: text },
-//       ...(sessionId && { session_id: sessionId }) 
-//     };
-
-//     const res = await axios.post(`${CONFIG.serviceUrl}/v1/orchestrate/runs`, payload, {
-//       headers: {
-//         'Authorization': `Bearer ${token}`,
-//         'Content-Type': 'application/json'
-//       }
-//     });
-
-//     return {
-//       text: res.data.output.text || "No response text received.",
-//       sessionId: res.data.session_id 
-//     };
-//   } catch (error) {
-//     console.error("Agent Error:", error);
-//     return { text: "⚠️ Error: Could not reach the Sentinel. Check console/network tab." };
-//   }
-// };
-
-// MOCK API - RUNS WITHOUT IBM KEYS
-// You can swap this with real code later when your team is ready.
-
+/**
+ * Send a message to the Living Repository Sentinel backend.
+ * 
+ * The backend at /api/query:
+ * 1. Retrieves relevant context from the knowledge base (ChromaDB)
+ * 2. Generates a response using IBM Granite LLM
+ * 3. Returns the response with source references
+ */
 export const sendMessageToAgent = async (text, sessionId = null) => {
-  console.log("SENDING TO MOCK AGENT:", text);
+  console.log("Sending to Sentinel backend:", text);
 
-  // 1. Simulate network delay (1.5 seconds) so it feels real
+  try {
+    const response = await axios.post(`${BACKEND_URL}/api/query`, {
+      query: text,
+      validate_response: false
+    }, {
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      timeout: 60000 // 60 second timeout for LLM responses
+    });
+
+    // Format the response
+    let responseText = response.data.response;
+
+    // Add source references if available
+    if (response.data.sources && response.data.sources.length > 0) {
+      responseText += '\n\n**Sources:**\n';
+      response.data.sources.forEach((source, idx) => {
+        responseText += `- ${source}\n`;
+      });
+    }
+
+    return {
+      text: responseText,
+      sessionId: sessionId || 'sentinel-session'
+    };
+
+  } catch (error) {
+    console.error("Sentinel API Error:", error);
+
+    // Provide helpful error messages
+    if (error.code === 'ECONNREFUSED' || error.message.includes('Network Error')) {
+      return {
+        text: `⚠️ **Backend Not Running**\n\nThe Sentinel backend is not accessible at ${BACKEND_URL}.\n\nTo start it, run:\n\`\`\`bash\ncd /home/azureuser/ibm/phase2-guide\nsource ../hk_venv/bin/activate\npython -m src.main\n\`\`\``,
+        sessionId: sessionId
+      };
+    }
+
+    if (error.response?.status === 500) {
+      return {
+        text: `⚠️ **Backend Error**\n\n${error.response.data?.detail || 'Internal server error'}`,
+        sessionId: sessionId
+      };
+    }
+
+    return {
+      text: `⚠️ Error connecting to Sentinel: ${error.message}`,
+      sessionId: sessionId
+    };
+  }
+};
+
+
+// ============================================================
+// MOCK API - Fallback when backend is not available
+// ============================================================
+export const sendMessageToAgentMock = async (text, sessionId = null) => {
+  console.log("USING MOCK API:", text);
+
   await new Promise(resolve => setTimeout(resolve, 1500));
 
-  // 2. Mock Logic: Return different answers based on input
   const lowerText = text.toLowerCase();
-  
+
   let mockResponse = {
-    text: "I received your message but I don't have a specific answer for that in demo mode. Try asking about 'auth' or 'architecture'.",
+    text: "I received your message but the backend is not connected. The WatsonX Orchestrate chat widget should work correctly.",
     sessionId: "mock-session-123"
   };
 
-  // SCENARIO A: User asks for a diagram
   if (lowerText.includes('auth') || lowerText.includes('login') || lowerText.includes('flow')) {
     mockResponse.text = `
-Here is the authentication sequence you requested. The system validates the JWT before allowing access to protected routes.
+Here is the authentication sequence you requested.
 
 \`\`\`mermaid
 sequenceDiagram
@@ -88,12 +103,8 @@ sequenceDiagram
     AuthGuard-->>Frontend: Store Token
     Frontend-->>User: Redirect to Dashboard
 \`\`\`
-
-Let me know if you need the specific file paths for the AuthGuard component.
     `;
-  } 
-  
-  // SCENARIO B: User asks about structure
+  }
   else if (lowerText.includes('structure') || lowerText.includes('architecture')) {
     mockResponse.text = `
 The repository follows a clean architecture pattern.
